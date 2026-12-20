@@ -8,6 +8,12 @@ on:
     paths:
       - 'github-source/**'
       - '.github/workflows/build-ran-gs.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'github-source/**'
+      - '.github/workflows/build-ran-gs.yml'
 
 permissions:
   contents: read
