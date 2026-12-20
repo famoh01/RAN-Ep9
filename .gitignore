@@ -1,4 +1,6 @@
-# Original source bundles are hosted in Drive; do not commit large archives.
+# Local source downloads and original archives; keep out of Git.
+google_drive/
+.cache/
 *.rar
 *.7z
 *.zip
