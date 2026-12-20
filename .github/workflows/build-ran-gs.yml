@@ -2,18 +2,16 @@ name: Build RAN-GS EP9 server
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - arena/c0a35ed4-ran-ep9
-    paths:
-      - 'github-source/**'
-      - '.github/workflows/build-ran-gs.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'github-source/**'
       - '.github/workflows/build-ran-gs.yml'
+
+concurrency:
+  group: ran-gs-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -52,29 +50,46 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed: $LASTEXITCODE" }
           "Source directory: $extract"
 
-      - name: Upgrade legacy Visual Studio solution
+      - name: Inspect Windows build toolchain
+        id: toolchain
         shell: pwsh
         run: |
-          $extract = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9/RAN-GS_EP9/Source'
-          $solution = Join-Path $extract 'Smtm_2008.sln'
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $vs = & $vswhere -latest -products '*' -property installationPath
           if (-not $vs) { throw 'Visual Studio installation was not found on this runner.' }
-          $devenv = Join-Path $vs 'Common7/IDE/devenv.com'
-          if (-not (Test-Path $devenv)) { throw 'Visual Studio devenv.com was not found.' }
-          & $devenv /Upgrade $solution
-          if ($LASTEXITCODE -ne 0) { throw "Solution upgrade failed: $LASTEXITCODE" }
+          $msbuild = Join-Path $vs 'MSBuild/Current/Bin/MSBuild.exe'
+          $vcBuild = Get-ChildItem (Join-Path $vs 'VC') -Filter VCBuild.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          "VS: $vs" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "MSBuild: $msbuild" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "VCBuild.exe: $(if ($vcBuild) { $vcBuild.FullName } else { 'not installed' })" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "msbuild=$msbuild" >> $env:GITHUB_OUTPUT
+          if ($vcBuild) { "vcbuild=$($vcBuild.FullName)" >> $env:GITHUB_OUTPUT }
 
       - name: Build AgentServer (Release Win32)
         shell: pwsh
+        timeout-minutes: 8
         run: |
           $extract = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9/RAN-GS_EP9/Source'
+          $project = Join-Path $extract 'AgentServer/AgentServer_2008.vcproj'
           $solution = Join-Path $extract 'Smtm_2008.sln'
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -property installationPath
-          $msbuild = Join-Path $vs 'MSBuild/Current/Bin/MSBuild.exe'
-          & $msbuild $solution /m /nologo /t:AgentServer /p:Configuration=Release /p:Platform=Win32
-          if ($LASTEXITCODE -ne 0) { throw "AgentServer build failed: $LASTEXITCODE" }
+          $log = Join-Path $env:RUNNER_TEMP 'agentserver-build.log'
+          $vcbuild = '${{ steps.toolchain.outputs.vcbuild }}'
+          if ($vcbuild) {
+            & $vcbuild $project 'Release|Win32' 2>&1 | Tee-Object -FilePath $log
+          } else {
+            & '${{ steps.toolchain.outputs.msbuild }}' $solution /m /nologo /t:AgentServer /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log
+          }
+          $code = $LASTEXITCODE
+          Get-Content $log -Tail 80 | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($code -ne 0) { throw "AgentServer build failed: $code" }
+
+      - name: Summarize build diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'agentserver-build.log'
+          if (Test-Path $log) { Get-Content $log -Tail 80 | Add-Content $env:GITHUB_STEP_SUMMARY }
+          else { 'No compiler log was produced.' | Add-Content $env:GITHUB_STEP_SUMMARY }
 
       - name: Upload AgentServer executable
         if: always()
