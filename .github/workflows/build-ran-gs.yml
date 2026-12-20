@@ -1,0 +1,80 @@
+name: Build RAN-GS EP9 server
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/c0a35ed4-ran-ep9
+    paths:
+      - 'github-source/**'
+      - '.github/workflows/build-ran-gs.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-agent-server:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Check out source bundle parts
+        uses: actions/checkout@v4
+
+      - name: Reassemble RAR archive
+        shell: pwsh
+        run: |
+          $parts = Get-ChildItem 'github-source/RAN-GS_EP9.rar.part.*' | Sort-Object Name
+          if ($parts.Count -ne 4) { throw "Expected 4 archive parts; found $($parts.Count)." }
+          $archive = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9.rar'
+          $output = [System.IO.File]::Create($archive)
+          try {
+            foreach ($part in $parts) {
+              $input = [System.IO.File]::OpenRead($part.FullName)
+              try { $input.CopyTo($output) } finally { $input.Dispose() }
+            }
+          } finally { $output.Dispose() }
+          if ((Get-Item $archive).Length -ne 194924086) { throw 'Reassembled archive size does not match the verified source.' }
+          "Archive ready: $archive"
+
+      - name: Extract source
+        shell: pwsh
+        run: |
+          $sevenZip = (Get-Command 7z.exe -ErrorAction Stop).Source
+          $archive = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9.rar'
+          $extract = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9'
+          & $sevenZip x $archive "-o$extract" -y
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed: $LASTEXITCODE" }
+          "Source directory: $extract"
+
+      - name: Upgrade legacy Visual Studio solution
+        shell: pwsh
+        run: |
+          $extract = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9/RAN-GS_EP9/Source'
+          $solution = Join-Path $extract 'Smtm_2008.sln'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          if (-not $vs) { throw 'Visual Studio installation was not found on this runner.' }
+          $devenv = Join-Path $vs 'Common7/IDE/devenv.com'
+          if (-not (Test-Path $devenv)) { throw 'Visual Studio devenv.com was not found.' }
+          & $devenv /Upgrade $solution
+          if ($LASTEXITCODE -ne 0) { throw "Solution upgrade failed: $LASTEXITCODE" }
+
+      - name: Build AgentServer (Release Win32)
+        shell: pwsh
+        run: |
+          $extract = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9/RAN-GS_EP9/Source'
+          $solution = Join-Path $extract 'Smtm_2008.sln'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          $msbuild = Join-Path $vs 'MSBuild/Current/Bin/MSBuild.exe'
+          & $msbuild $solution /m /nologo /t:AgentServer /p:Configuration=Release /p:Platform=Win32
+          if ($LASTEXITCODE -ne 0) { throw "AgentServer build failed: $LASTEXITCODE" }
+
+      - name: Upload AgentServer executable
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgentServer-win32
+          path: ${{ runner.temp }}/RAN-GS_EP9/RAN-GS_EP9/Source/_bin/AgentServer.exe
+          if-no-files-found: warn
+          retention-days: 14

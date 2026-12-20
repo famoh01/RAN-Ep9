@@ -2,7 +2,7 @@
 
 เอกสารและจุดเริ่มต้นสำหรับจัดการโปรเจกต์เกม RAN EP9
 
-> **สถานะ:** ยังไม่ได้ไฟล์ `.exe` — ดาวน์โหลดพาร์ตของ `RAN-GS_EP9.rar` จาก Drive มาประกอบและตรวจ archive ผ่านแล้ว ภายในพบ solution สำหรับ Visual Studio 2008 และโปรเจกต์เซิร์ฟเวอร์ แต่ workspace นี้เป็น Linux และไม่มี MSVC/MFC จึงยัง build ไฟล์ Windows `.exe` ไม่ได้ ไฟล์ต้นฉบับไม่ได้ถูก commit ลง GitHub
+> **สถานะ:** ยังไม่มีไฟล์ `.exe` ที่ build สำเร็จ — archive `RAN-GS_EP9.rar` ถูกตรวจสอบแล้วและแบ่งเป็นพาร์ตไว้ใน `github-source/` เพื่อให้ GitHub Actions ดึงไปทดลอง build บน Windows ได้ โค้ดต้นฉบับจึงอยู่ใน branch นี้แบบสาธารณะตามที่อนุญาต
 
 ## ไฟล์ต้นฉบับ
 
@@ -20,7 +20,6 @@
 
 - Archive แตกได้และผ่านการทดสอบ CRC; พบ solution `Source/Smtm_2008.sln` ซึ่งระบุ Visual Studio 2008
 - โปรเจกต์เซิร์ฟเวอร์เป็น Windows Win32/MFC เช่น `AgentServer_2008.vcproj` และกำหนด output เป็น `_bin/AgentServer.exe`
-- เครื่องมือใน workspace มี GCC/G++ สำหรับ Linux แต่ไม่มี Visual Studio/MSBuild, MFC หรือ MinGW จึงยังสร้าง Windows `.exe` จากโปรเจกต์นี้ไม่ได้
-- เก็บ archive และไฟล์ที่แตกไว้นอก Git เพื่อไม่เผยแพร่ซอร์ส/ไบนารีจำนวนมากโดยไม่ได้ตรวจสิทธิ์และความเหมาะสมก่อน
-
-เมื่อต้องการ build ต่อ ให้ใช้เครื่อง Windows ที่ติดตั้ง toolchain ที่โปรเจกต์ต้องการ (Visual Studio 2008 และ dependencies ที่ตรงรุ่น) แล้วเริ่มจาก solution/โปรเจกต์เซิร์ฟเวอร์ที่ต้องการ
+- เครื่องมือใน workspace เป็น Linux จึงไม่ได้สร้าง Windows `.exe` โดยตรง
+- Workflow [`.github/workflows/build-ran-gs.yml`](.github/workflows/build-ran-gs.yml) ใช้ Windows runner, ประกอบ archive, ทดลองอัปเกรด solution และ build เป้าหมาย `AgentServer` แบบ Release Win32
+- ดูผลและดาวน์โหลดไฟล์ (ถ้าสร้างสำเร็จ) จากแท็บ **Actions** ของ branch นี้ ไฟล์ output คาดว่าจะเป็น `_bin/AgentServer.exe`
