@@ -59,11 +59,14 @@ jobs:
           if (-not $vs) { throw 'Visual Studio installation was not found on this runner.' }
           $msbuild = Join-Path $vs 'MSBuild/Current/Bin/MSBuild.exe'
           $vcBuild = Get-ChildItem (Join-Path $vs 'VC') -Filter VCBuild.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $vcUpgrade = Get-ChildItem $vs -Filter VCUpgrade.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           "VS: $vs" | Add-Content $env:GITHUB_STEP_SUMMARY
           "MSBuild: $msbuild" | Add-Content $env:GITHUB_STEP_SUMMARY
           "VCBuild.exe: $(if ($vcBuild) { $vcBuild.FullName } else { 'not installed' })" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "VCUpgrade.exe: $(if ($vcUpgrade) { $vcUpgrade.FullName } else { 'not installed' })" | Add-Content $env:GITHUB_STEP_SUMMARY
           "msbuild=$msbuild" >> $env:GITHUB_OUTPUT
           if ($vcBuild) { "vcbuild=$($vcBuild.FullName)" >> $env:GITHUB_OUTPUT }
+          if ($vcUpgrade) { "vcupgrade=$($vcUpgrade.FullName)" >> $env:GITHUB_OUTPUT }
 
       - name: Build AgentServer (Release Win32)
         shell: pwsh
@@ -74,9 +77,17 @@ jobs:
           $solution = Join-Path $extract 'Smtm_2008.sln'
           $log = Join-Path $env:RUNNER_TEMP 'agentserver-build.log'
           $vcbuild = '${{ steps.toolchain.outputs.vcbuild }}'
-          "VCBuild=$vcbuild" | Set-Content $log
+          $vcupgrade = '${{ steps.toolchain.outputs.vcupgrade }}'
+          "VCBuild=$vcbuild`nVCUpgrade=$vcupgrade" | Set-Content $log
           if ($vcbuild) {
             & $vcbuild $project 'Release|Win32' 2>&1 | Tee-Object -FilePath $log -Append
+          } elseif ($vcupgrade) {
+            & $vcupgrade $project /nologo 2>&1 | Tee-Object -FilePath $log -Append
+            if ($LASTEXITCODE -eq 0) {
+              $upgradedProject = [System.IO.Path]::ChangeExtension($project, '.vcxproj')
+              if (-not (Test-Path $upgradedProject)) { throw 'VCUpgrade returned success but did not produce a .vcxproj file.' }
+              & '${{ steps.toolchain.outputs.msbuild }}' $upgradedProject /m /nologo /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log -Append
+            }
           } else {
             & '${{ steps.toolchain.outputs.msbuild }}' $solution /m /nologo /t:AgentServer /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log -Append
           }
