@@ -18,4 +18,4 @@ try {
 Expected archive size: `194924086` bytes  
 Expected SHA-256: `a3b64e6158d23ab58a2fbd2b5185081b035f10a5ae3091dd4a433906d1800fda`
 
-The project uses a Visual Studio 2008 solution and MFC. The Actions workflow targets `AgentServer` first and tries the runner's legacy project converter when present; see the repository README and workflow check for build status/diagnostics.
+The project uses a Visual Studio 2008 solution and MFC. The Actions workflow targets `AgentServer` first and attempts the runner's legacy project conversion support; see the repository README and workflow check for build status/diagnostics.

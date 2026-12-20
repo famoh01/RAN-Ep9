@@ -60,13 +60,16 @@ jobs:
           $msbuild = Join-Path $vs 'MSBuild/Current/Bin/MSBuild.exe'
           $vcBuild = Get-ChildItem (Join-Path $vs 'VC') -Filter VCBuild.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           $vcUpgrade = Get-ChildItem $vs -Filter VCUpgrade.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $devenv = Get-ChildItem $vs -Filter devenv.com -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           "VS: $vs" | Add-Content $env:GITHUB_STEP_SUMMARY
           "MSBuild: $msbuild" | Add-Content $env:GITHUB_STEP_SUMMARY
           "VCBuild.exe: $(if ($vcBuild) { $vcBuild.FullName } else { 'not installed' })" | Add-Content $env:GITHUB_STEP_SUMMARY
           "VCUpgrade.exe: $(if ($vcUpgrade) { $vcUpgrade.FullName } else { 'not installed' })" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "devenv.com: $(if ($devenv) { $devenv.FullName } else { 'not installed' })" | Add-Content $env:GITHUB_STEP_SUMMARY
           "msbuild=$msbuild" >> $env:GITHUB_OUTPUT
           if ($vcBuild) { "vcbuild=$($vcBuild.FullName)" >> $env:GITHUB_OUTPUT }
           if ($vcUpgrade) { "vcupgrade=$($vcUpgrade.FullName)" >> $env:GITHUB_OUTPUT }
+          if ($devenv) { "devenv=$($devenv.FullName)" >> $env:GITHUB_OUTPUT }
 
       - name: Build AgentServer (Release Win32)
         shell: pwsh
@@ -78,15 +81,21 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'agentserver-build.log'
           $vcbuild = '${{ steps.toolchain.outputs.vcbuild }}'
           $vcupgrade = '${{ steps.toolchain.outputs.vcupgrade }}'
-          "VCBuild=$vcbuild`nVCUpgrade=$vcupgrade" | Set-Content $log
+          $devenv = '${{ steps.toolchain.outputs.devenv }}'
+          "VCBuild=$vcbuild`nVCUpgrade=$vcupgrade`nDevenv=$devenv" | Set-Content $log
           if ($vcbuild) {
             & $vcbuild $project 'Release|Win32' 2>&1 | Tee-Object -FilePath $log -Append
-          } elseif ($vcupgrade) {
-            & $vcupgrade $project /nologo 2>&1 | Tee-Object -FilePath $log -Append
-            if ($LASTEXITCODE -eq 0) {
-              $upgradedProject = [System.IO.Path]::ChangeExtension($project, '.vcxproj')
-              if (-not (Test-Path $upgradedProject)) { throw 'VCUpgrade returned success but did not produce a .vcxproj file.' }
-              & '${{ steps.toolchain.outputs.msbuild }}' $upgradedProject /m /nologo /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log -Append
+          } elseif ($vcupgrade -or $devenv) {
+            if ($vcupgrade) {
+              & $vcupgrade $project /nologo 2>&1 | Tee-Object -FilePath $log -Append
+            } else {
+              & $devenv $project /Upgrade 2>&1 | Tee-Object -FilePath $log -Append
+            }
+            $upgradeCode = $LASTEXITCODE
+            if ($upgradeCode -eq 0) {
+              $upgradedProject = Get-ChildItem (Split-Path $project) -Filter 'AgentServer_2008.vcxproj' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+              if (-not $upgradedProject) { throw 'Legacy project conversion returned success but produced no AgentServer_2008.vcxproj.' }
+              & '${{ steps.toolchain.outputs.msbuild }}' $upgradedProject.FullName /m /nologo /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log -Append
             }
           } else {
             & '${{ steps.toolchain.outputs.msbuild }}' $solution /m /nologo /t:AgentServer /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log -Append

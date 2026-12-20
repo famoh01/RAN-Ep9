@@ -21,5 +21,5 @@
 - Archive แตกได้และผ่านการทดสอบ CRC; พบ solution `Source/Smtm_2008.sln` ซึ่งระบุ Visual Studio 2008
 - โปรเจกต์เซิร์ฟเวอร์เป็น Windows Win32/MFC เช่น `AgentServer_2008.vcproj` และกำหนด output เป็น `_bin/AgentServer.exe`
 - เครื่องมือใน workspace เป็น Linux จึงไม่ได้สร้าง Windows `.exe` โดยตรง
-- Workflow [`.github/workflows/build-ran-gs.yml`](.github/workflows/build-ran-gs.yml) ใช้ Windows runner, ประกอบ archive, ทดลองอัปเกรด solution และ build เป้าหมาย `AgentServer` แบบ Release Win32
+- Workflow [`.github/workflows/build-ran-gs.yml`](.github/workflows/build-ran-gs.yml) ใช้ Windows runner, ประกอบ archive, ทดลองแปลงโปรเจกต์ Visual C++ รุ่นเก่าและ build เป้าหมาย `AgentServer` แบบ Release Win32
 - ดูผลและดาวน์โหลดไฟล์ (ถ้าสร้างสำเร็จ) จากแท็บ **Actions** ของ branch นี้ ไฟล์ output คาดว่าจะเป็น `_bin/AgentServer.exe`
