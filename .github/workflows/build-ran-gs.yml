@@ -74,14 +74,16 @@ jobs:
           $solution = Join-Path $extract 'Smtm_2008.sln'
           $log = Join-Path $env:RUNNER_TEMP 'agentserver-build.log'
           $vcbuild = '${{ steps.toolchain.outputs.vcbuild }}'
+          "VCBuild=$vcbuild" | Set-Content $log
           if ($vcbuild) {
-            & $vcbuild $project 'Release|Win32' 2>&1 | Tee-Object -FilePath $log
+            & $vcbuild $project 'Release|Win32' 2>&1 | Tee-Object -FilePath $log -Append
           } else {
-            & '${{ steps.toolchain.outputs.msbuild }}' $solution /m /nologo /t:AgentServer /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log
+            & '${{ steps.toolchain.outputs.msbuild }}' $solution /m /nologo /t:AgentServer /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log -Append
           }
           $code = $LASTEXITCODE
-          Get-Content $log -Tail 80 | Add-Content $env:GITHUB_STEP_SUMMARY
-          if ($code -ne 0) { throw "AgentServer build failed: $code" }
+          $tail = Get-Content $log -Tail 60
+          $tail | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($code -ne 0) { Write-Error ("AgentServer build failed ({0}):`n{1}" -f $code, ($tail -join "`n")); exit $code }
 
       - name: Summarize build diagnostics
         if: always()
