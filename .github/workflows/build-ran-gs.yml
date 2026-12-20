@@ -1,0 +1,128 @@
+name: Build RAN-GS EP9 server
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'github-source/**'
+      - '.github/workflows/build-ran-gs.yml'
+
+concurrency:
+  group: ran-gs-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-agent-server:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Check out source bundle parts
+        uses: actions/checkout@v4
+
+      - name: Reassemble RAR archive
+        shell: pwsh
+        run: |
+          $parts = Get-ChildItem 'github-source/RAN-GS_EP9.rar.part.*' | Sort-Object Name
+          if ($parts.Count -ne 4) { throw "Expected 4 archive parts; found $($parts.Count)." }
+          $archive = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9.rar'
+          $output = [System.IO.File]::Create($archive)
+          try {
+            foreach ($part in $parts) {
+              $input = [System.IO.File]::OpenRead($part.FullName)
+              try { $input.CopyTo($output) } finally { $input.Dispose() }
+            }
+          } finally { $output.Dispose() }
+          if ((Get-Item $archive).Length -ne 194924086) { throw 'Reassembled archive size does not match the verified source.' }
+          "Archive ready: $archive"
+
+      - name: Extract source
+        shell: pwsh
+        run: |
+          $sevenZip = (Get-Command 7z.exe -ErrorAction Stop).Source
+          $archive = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9.rar'
+          $extract = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9'
+          & $sevenZip x $archive "-o$extract" -y
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed: $LASTEXITCODE" }
+          "Source directory: $extract"
+
+      - name: Inspect Windows build toolchain
+        id: toolchain
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          if (-not $vs) { throw 'Visual Studio installation was not found on this runner.' }
+          $msbuild = Join-Path $vs 'MSBuild/Current/Bin/MSBuild.exe'
+          $vcBuild = Get-ChildItem (Join-Path $vs 'VC') -Filter VCBuild.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $vcUpgrade = Get-ChildItem $vs -Filter VCUpgrade.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $devenv = Get-ChildItem $vs -Filter devenv.com -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          "VS: $vs" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "MSBuild: $msbuild" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "VCBuild.exe: $(if ($vcBuild) { $vcBuild.FullName } else { 'not installed' })" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "VCUpgrade.exe: $(if ($vcUpgrade) { $vcUpgrade.FullName } else { 'not installed' })" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "devenv.com: $(if ($devenv) { $devenv.FullName } else { 'not installed' })" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "msbuild=$msbuild" >> $env:GITHUB_OUTPUT
+          if ($vcBuild) { "vcbuild=$($vcBuild.FullName)" >> $env:GITHUB_OUTPUT }
+          if ($vcUpgrade) { "vcupgrade=$($vcUpgrade.FullName)" >> $env:GITHUB_OUTPUT }
+          if ($devenv) { "devenv=$($devenv.FullName)" >> $env:GITHUB_OUTPUT }
+
+      - name: Build AgentServer (Release Win32)
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $extract = Join-Path $env:RUNNER_TEMP 'RAN-GS_EP9/RAN-GS_EP9/Source'
+          $project = Join-Path $extract 'AgentServer/AgentServer_2008.vcproj'
+          $solution = Join-Path $extract 'Smtm_2008.sln'
+          $log = Join-Path $env:RUNNER_TEMP 'agentserver-build.log'
+          $vcbuild = '${{ steps.toolchain.outputs.vcbuild }}'
+          $vcupgrade = '${{ steps.toolchain.outputs.vcupgrade }}'
+          $devenv = '${{ steps.toolchain.outputs.devenv }}'
+          "VCBuild=$vcbuild`nVCUpgrade=$vcupgrade`nDevenv=$devenv" | Set-Content $log
+          if ($vcbuild) {
+            & $vcbuild $project 'Release|Win32' 2>&1 | Tee-Object -FilePath $log -Append
+          } elseif ($vcupgrade -or $devenv) {
+            if ($vcupgrade) {
+              & $vcupgrade $project /nologo 2>&1 | Tee-Object -FilePath $log -Append
+            } else {
+              & $devenv $project /Upgrade 2>&1 | Tee-Object -FilePath $log -Append
+            }
+            $upgradeCode = $LASTEXITCODE
+            if ($upgradeCode -eq 0) {
+              $upgradedProject = Get-ChildItem (Split-Path $project) -Filter 'AgentServer_2008.vcxproj' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+              if (-not $upgradedProject) { throw 'Legacy project conversion returned success but produced no AgentServer_2008.vcxproj.' }
+              & '${{ steps.toolchain.outputs.msbuild }}' $upgradedProject.FullName /m /nologo /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log -Append
+            }
+          } else {
+            & '${{ steps.toolchain.outputs.msbuild }}' $solution /m /nologo /t:AgentServer /p:Configuration=Release /p:Platform=Win32 2>&1 | Tee-Object -FilePath $log -Append
+          }
+          $code = $LASTEXITCODE
+          $tail = Get-Content $log -Tail 60
+          $tail | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($code -ne 0) {
+            $message = ("AgentServer build failed ({0}): {1}" -f $code, ($tail -join ' | '))
+            $message = $message.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=AgentServer build failed::$message"
+            exit $code
+          }
+
+      - name: Summarize build diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'agentserver-build.log'
+          if (Test-Path $log) { Get-Content $log -Tail 80 | Add-Content $env:GITHUB_STEP_SUMMARY }
+          else { 'No compiler log was produced.' | Add-Content $env:GITHUB_STEP_SUMMARY }
+
+      - name: Upload AgentServer executable
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgentServer-win32
+          path: ${{ runner.temp }}/RAN-GS_EP9/RAN-GS_EP9/Source/_bin/AgentServer.exe
+          if-no-files-found: warn
+          retention-days: 14
