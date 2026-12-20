@@ -83,7 +83,12 @@ jobs:
           $code = $LASTEXITCODE
           $tail = Get-Content $log -Tail 60
           $tail | Add-Content $env:GITHUB_STEP_SUMMARY
-          if ($code -ne 0) { Write-Error ("AgentServer build failed ({0}):`n{1}" -f $code, ($tail -join "`n")); exit $code }
+          if ($code -ne 0) {
+            $message = ("AgentServer build failed ({0}): {1}" -f $code, ($tail -join ' | '))
+            $message = $message.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=AgentServer build failed::$message"
+            exit $code
+          }
 
       - name: Summarize build diagnostics
         if: always()
