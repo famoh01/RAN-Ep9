@@ -1,0 +1,25 @@
+# Original source bundles are hosted in Drive; do not commit large archives.
+*.rar
+*.7z
+*.zip
+
+# Build outputs
+[Bb]in/
+[Oo]bj/
+[Bb]uild/
+[Dd]ist/
+[Oo]ut/
+
+# IDE and local machine files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+
+# Local secrets/configuration
+.env
+.env.*
+!.env.example
